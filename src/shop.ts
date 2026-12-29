@@ -13,7 +13,7 @@ export type PartState = { stage: number; problem?: Problem }
 /** Запись журнала не удаляется: ошибочную отметку отменяют, и это тоже видно */
 export type Entry = { id: number; at: number; who: string; text: string; ids: string[]; stage: number | null; cancelled?: boolean
   /** Только с сервера: день записи и может ли этот сотрудник её отменить */
-  day?: string; cancelable?: boolean }
+  day?: string; cancelable?: boolean; cancelled_who?: string | null }
 type Data = { parts: Record<string, PartState>; due: Record<number, number>; first: number | null }
 export type State = Data & { log: Entry[]; undo: (Data & { label: string; entry: number }) | null }
 

@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useRef, useState, type FormEvent } from 'react'
+import { useCallback, useEffect, useRef, useState, type FormEvent, type ReactNode } from 'react'
 import { Screens, type Me } from './App'
 import { STAGES } from './model'
 import type { Action, State } from './shop'
@@ -60,12 +60,17 @@ export function Remote() {
   }, [me, pull])
   useEffect(() => { if (!error) return; const t = setTimeout(() => setError(''), 5000); return () => clearTimeout(t) }, [error])
 
+  const pick = async (id: number) => {
+    try { await api('person', { id }); setUndo(null) }
+    catch (e) { if (!(e instanceof Fail) || e.status !== 422) throw e }
+    await start()
+  }
   const act = async (a: Action) => {
     if (busy.current || !s) return
     busy.current = true
     const send = a.type === 'undo' ? { type: 'cancel', entry: undo?.entry } : a.type === 'first' ? { ...a, on: s.first !== a.order } : a.type === 'problem' ? { ...a, stage: s.parts[a.ids[0]!]!.stage } : a
     try {
-      const r = await api<{ entry: number; state: Shared }>('act', send)
+      const r = await api<{ entry: number; state: Shared }>('act', { ...send, person: me?.person })
       take(r.state)
       setError('')
       const e = r.state.log.find(e => e.id === r.entry)
@@ -73,19 +78,40 @@ export function Remote() {
     } catch (e) {
       setUndo(null)
       if (e instanceof Fail && e.status === 401) leave()
-      else { setError(e instanceof Fail && e.status ? e.message : `${LOST}, отметка не сохранена`); void pull() }
+      else { if (e instanceof Fail && e.status === 403 && me?.shared) void start(); setError(e instanceof Fail && e.status ? e.message : `${LOST}, отметка не сохранена`); void pull() }
     } finally { busy.current = false }
   }
 
   if (!ready) return null
   if (!me || !s) return <Enter lost={lost} done={start} />
+  const exit = <button className="link" onClick={() => void api('logout', {}).then(leave, () => setError(`${LOST}, выйти не удалось`))}>Выйти</button>
+  if (me.shared && me.person == null) return <Names me={me} pick={pick} exit={exit} note={error || (lost ? LOST : '')} />
   return (
     <>
-      <Screens s={{ ...s, undo: lost ? null : undo }} act={a => void act(a)} me={me}
-        corner={<span className="me"><span>{me.name}, {me.stage !== null ? STAGES[me.stage]!.toLowerCase() : me.role === 'master' ? 'мастер' : 'руководитель'}</span><button className="link" onClick={() => void api('logout', {}).then(leave, () => setError(`${LOST}, выйти не удалось`))}>Выйти</button></span>}
+      <Screens key={me.person} s={{ ...s, undo: lost ? null : undo }} act={a => void act(a)} me={me}
+        corner={<span className="me">{me.shared
+          ? <><span>Отмечает {me.name}</span><button className="link" onClick={() => setMe({ ...me, person: null })}>Сменить</button></>
+          : <><span>{me.name}, {me.stage !== null ? STAGES[me.stage]!.toLowerCase() : me.role === 'master' ? 'мастер' : 'руководитель'}</span>{exit}</>}</span>}
         foot={<span>Учебный цех: заказы вымышлены, план считается от 13&nbsp;апреля.</span>} />
       {(error || lost) && <div role="alert" className="toastbox"><div className="toast bad">{error || `${LOST}. Данные могли устареть`}</div></div>}
     </>
+  )
+}
+
+function Names({ me, pick, exit, note }: { note: string;  me: Me; pick: (id: number) => Promise<void>; exit: ReactNode }) {
+  const [error, setError] = useState('')
+  const people = me.people ?? []
+  return (
+    <main className="enter">
+      <div className="names">
+        <b className="logo">Шкант</b>
+        <h1>Кто отмечает?</h1>
+        <ul>{people.map(p => <li key={p.id}><button onClick={() => void pick(p.id).catch(x => setError(x instanceof Error ? x.message : LOST))}><b>{p.name}</b><span>{p.stage === null ? 'Любой участок' : STAGES[p.stage]}</span></button></li>)}</ul>
+        {!people.length && <p>Имён пока нет. Их добавляет тот, кто ведёт сервер.</p>}
+        <p className="late" role="alert">{error || note}</p>
+        {exit}
+      </div>
+    </main>
   )
 }
 

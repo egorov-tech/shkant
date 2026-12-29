@@ -58,10 +58,23 @@ def who(db: Connection, token: str | None) -> dict | None:
     if not token:
         return None
     return db.execute(
-        "select u.id, u.name, u.role, u.stage from sessions s join users u on u.id = s.user_id"
+        "select u.id, coalesce(p.name, u.name) as name, u.role, u.stage, u.shared, p.id as person, p.stage as place"
+        " from sessions s join users u on u.id = s.user_id left join people p on p.id = s.person_id and p.active"
         " where s.token = %s and s.expires > now() and u.active",
         (_token_hash(token),),
     ).fetchone()
+
+
+def people(db: Connection) -> list[dict]:
+    return db.execute("select id, name, stage from people where active order by name").fetchall()
+
+
+def pick(db: Connection, token: str, person: int) -> bool:
+    """Имя хранится у входа, а не у пароля: на каждом устройстве своё."""
+    return bool(db.execute(
+        "update sessions set person_id = p.id from people p where p.id = %s and p.active and token = %s returning p.id",
+        (person, _token_hash(token)),
+    ).fetchone())
 
 
 def logout(db: Connection, token: str | None) -> None:

@@ -1,4 +1,4 @@
-"""Команды: init, user add, user off, user password. База берётся из DATABASE_URL."""
+"""Команды: init, add, off, password, person, person-off. База берётся из DATABASE_URL."""
 import argparse
 import getpass
 import os
@@ -26,10 +26,20 @@ def init(db: psycopg.Connection) -> None:
 
 
 def add_user(db: psycopg.Connection, login: str, name: str, role: str, stage: int | None, password: str) -> None:
+    shared = role == "shared"
     db.execute(
-        "insert into users (login, name, role, stage, password) values (%s, %s, %s, %s, %s)",
-        (login.strip().lower(), name.strip(), role, stage, hash_password(password)),
+        "insert into users (login, name, role, stage, shared, password) values (%s, %s, %s, %s, %s, %s)",
+        (login.strip().lower(), name.strip(), "master" if shared else role, stage, shared, hash_password(password)),
     )
+
+
+def add_person(db: psycopg.Connection, name: str, stage: int | None) -> int:
+    """Имя для общего входа. Убранное раньше возвращается в список."""
+    return db.execute(
+        "insert into people (name, stage) values (%s, %s)"
+        " on conflict (name) do update set stage = excluded.stage, active = true returning id",
+        (name.strip(), stage),
+    ).fetchone()[0]
 
 
 def ask_password() -> str:
@@ -47,10 +57,14 @@ def main() -> None:
     u = cmd.add_parser("add", help="добавить сотрудника")
     u.add_argument("login")
     u.add_argument("name")
-    u.add_argument("role", choices=["worker", "master", "manager"])
+    u.add_argument("role", choices=["worker", "master", "manager", "shared"], help="shared: общий вход")
     u.add_argument("--stage", choices=STAGES, help="участок рабочего")
     for name, text in (("off", "закрыть вход"), ("password", "сменить пароль и закрыть открытые входы")):
         cmd.add_parser(name, help=text).add_argument("login")
+    n = cmd.add_parser("person", help="добавить имя для общего входа")
+    n.add_argument("name")
+    n.add_argument("--stage", choices=STAGES, help="какой участок открыть сразу")
+    cmd.add_parser("person-off", help="убрать имя из списка").add_argument("name")
     a = p.parse_args()
     if a.cmd == "add" and (a.role == "worker") != bool(a.stage):
         sys.exit("Участок указывают рабочему, и только ему")
@@ -62,6 +76,11 @@ def main() -> None:
         elif a.cmd == "add":
             stage = STAGES.index(a.stage) if a.stage else None
             add_user(db, a.login, a.name, a.role, stage, ask_password())
+        elif a.cmd == "person":
+            add_person(db, a.name, STAGES.index(a.stage) if a.stage else None)
+        elif a.cmd == "person-off":
+            if not db.execute("update people set active = false where name = %s returning id", (a.name,)).fetchone():
+                sys.exit("Нет такого имени")
         else:
             login = a.login.strip().lower()
             sql, args = ("active = false", ()) if a.cmd == "off" else ("password = %s", (hash_password(ask_password()),))

@@ -27,12 +27,16 @@ class Action(BaseModel):
     day: int | None = None
     on: bool | None = None
     entry: int | None = None
+    person: int | None = None
 
 
 def act(db: Connection, user: dict, a: Action) -> int:
     """Одно действие в одной транзакции. Блокировка строки shop выстраивает одновременные отметки по очереди."""
     if user["role"] == "manager" or (user["role"] == "worker" and a.type not in WORKER):
         raise Refused(403, "Для этого действия нужны права мастера")
+    # Имя могли сменить в соседней вкладке: отметка не должна уйти под чужим
+    if user["shared"] and (user["person"] is None or a.person != user["person"]):
+        raise Refused(403, "Сначала выберите имя")
     shop = db.execute("select first_order from shop for update").fetchone()
     entry = globals()[f"_{a.type}"](db, user, a, shop)
     db.execute("update shop set version = version + 1")
@@ -66,9 +70,9 @@ def _task(db: Connection, user: dict, a: Action) -> str:
 
 def _write(db, user, kind, text, before, ids=(), order=None, stage=None) -> int:
     return db.execute(
-        "insert into entries (user_id, who, kind, text, ids, order_n, stage, before)"
-        " values (%s, %s, %s, %s, %s, %s, %s, %s) returning id",
-        (user["id"], user["name"], kind, text, list(ids), order, stage, Jsonb(before)),
+        "insert into entries (user_id, person_id, who, kind, text, ids, order_n, stage, before)"
+        " values (%s, %s, %s, %s, %s, %s, %s, %s, %s) returning id",
+        (user["id"], user["person"], user["name"], kind, text, list(ids), order, stage, Jsonb(before)),
     ).fetchone()["id"]
 
 
@@ -159,14 +163,17 @@ def _cancel(db, user, a, shop) -> int:
         db.execute("update orders set due = %s where n = %s", (before["due"], e["order_n"]))
     if "first" in before:
         db.execute("update shop set first_order = %s", (before["first"],))
-    db.execute("update entries set cancelled_at = now(), cancelled_by = %s where id = %s", (user["id"], e["id"]))
+    db.execute(
+        "update entries set cancelled_at = now(), cancelled_by = %s, cancelled_who = %s where id = %s",
+        (user["id"], user["name"], e["id"]),
+    )
     return e["id"]
 
 
 def state(db: Connection, user: dict, tz: str) -> dict:
     shop = db.execute("select version, first_order from shop").fetchone()
     log = db.execute(
-        f"""select e.id, e.who, e.text, e.ids, e.stage, e.cancelled_at is not null as cancelled,
+        f"""select e.id, e.who, e.text, e.ids, e.stage, e.cancelled_at is not null as cancelled, e.cancelled_who,
           (extract(hour from e.at at time zone %(tz)s) * 60 + extract(minute from e.at at time zone %(tz)s))::int as at,
           to_char(e.at at time zone %(tz)s, 'DD.MM') as day, ({CANCELABLE}) as cancelable
         from entries e order by e.id desc limit 300""",

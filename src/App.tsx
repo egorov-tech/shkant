@@ -6,7 +6,9 @@ import { DID, PROBLEMS, canCancel, clock, currentStage, initial, load, onOtherTa
 import { Defs, ModuleDrawing, OrderDrawing, PartDrawing } from './Drawing'
 
 /** Сотрудник, который вошёл. В демо без сервера его нет и доступно всё */
-export type Me = { name: string; role: 'worker' | 'master' | 'manager'; stage: number | null }
+export type Me = { name: string; role: 'worker' | 'master' | 'manager'; stage: number | null
+  /** Общий вход: пароль один на цех, имя выбирают из списка */
+  shared?: true; person?: number | null; place?: number | null; people?: { id: number; name: string; stage: number | null }[] }
 const Person = createContext<Me | null>(null)
 const useMaster = () => { const me = useContext(Person); return !me || me.role === 'master' }
 const VIEWS_OF: Record<Me['role'], View[]> = { worker: ['work', 'shop', 'log'], master: ['shop', 'plan', 'work', 'log'], manager: ['shop', 'plan', 'log'] }
@@ -28,7 +30,7 @@ export function App() {
 
 export function Screens({ s, act, me, corner, foot }: { s: State; act: (a: Action) => void; me: Me | null; corner: ReactNode; foot: ReactNode }) {
   const views = me ? VIEWS_OF[me.role] : (Object.keys(VIEWS) as View[])
-  const [view, setView] = useState<View>(() => (scanned() && views.includes('work') ? 'work' : views[0]!))
+  const [view, setView] = useState<View>(() => ((scanned() || me?.place != null) && views.includes('work') ? 'work' : views[0]!))
   const [orderN, setOrder] = useState(214)
   const plans = useMemo(() => schedule(s), [s])
   useEffect(() => { scrollTo(0, 0) }, [view])
@@ -165,9 +167,10 @@ function Label({ s, id, back }: { s: State; id: string; back: () => void }) {
 }
 
 function Work({ s, act }: { s: State; act: (a: Action) => void }) {
-  const post = useContext(Person)?.stage ?? null
+  const me = useContext(Person)
+  const post = me?.stage ?? null
   const [fromQr, setQr] = useState(() => scanned() ?? null)
-  const [stage, setStage] = useState(() => { if (post !== null) return post; const p = scanned(); return p ? Math.min(s.parts[p.id]!.stage, DONE - 1) : 2 })
+  const [stage, setStage] = useState(() => { if (post !== null) return post; const p = scanned(); return p ? Math.min(s.parts[p.id]!.stage, DONE - 1) : me?.place ?? 2 })
   const [asking, ask] = useState(false)
   const [lock, setLock] = useState(false)
   const list = queue(s, stage)
@@ -223,7 +226,7 @@ function Journal({ s, act }: { s: State; act: (a: Action) => void }) {
       {list.length ? <ul className="log">{list.slice(0, 100).map(e => (
         <li key={e.id} className={e.cancelled ? 'struck' : ''}>
           <time>{e.day && <small>{e.day}</small>}{time(e.at)}</time><span className="what">{e.text}</span><span className="who2">{e.who}{e.stage !== null && `, ${STAGES[e.stage]!.toLowerCase()}`}</span>
-          {e.cancelled ? <span className="end">Отменено</span> : canCancel(s, e) ? <button className="btn soft small end" aria-label={`Отменить: ${e.text}`} onClick={() => act({ type: 'cancel', entry: e.id })}>Отменить</button> : <span className="end" />}
+          {e.cancelled ? <span className="end">{e.cancelled_who && e.cancelled_who !== e.who ? `Отменено: ${e.cancelled_who}` : 'Отменено'}</span> : canCancel(s, e) ? <button className="btn soft small end" aria-label={`Отменить: ${e.text}`} onClick={() => act({ type: 'cancel', entry: e.id })}>Отменить</button> : <span className="end" />}
         </li>))}</ul> : <p className="none">На этом участке сегодня отметок не было.</p>}
     </section>
   )

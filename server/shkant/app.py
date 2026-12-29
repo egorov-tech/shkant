@@ -29,6 +29,10 @@ class Login(BaseModel):
     password: str = Field(min_length=1, max_length=200)
 
 
+class Person(BaseModel):
+    id: int
+
+
 def create_app(dsn: str, *, secure: bool = True, tz: str = "Europe/Moscow", site: Path = SITE) -> FastAPI:
     pool = ConnectionPool(dsn, min_size=1, max_size=10, open=False, kwargs={"row_factory": dict_row})
 
@@ -86,7 +90,19 @@ def create_app(dsn: str, *, secure: bool = True, tz: str = "Europe/Moscow", site
     def me(request: Request):
         with pool.connection() as db:
             user = user_of(db, request)
-        return {k: user[k] for k in ("name", "role", "stage")}
+            out = {k: user[k] for k in ("name", "role", "stage")}
+            if user["shared"]:
+                out |= {"shared": True, "person": user["person"], "place": user["place"], "people": auth.people(db)}
+        return out
+
+    @app.post("/api/person")
+    def pick(body: Person, request: Request):
+        with pool.connection() as db:
+            if not user_of(db, request)["shared"]:
+                raise Refused(403, "У вас личный вход")
+            if not auth.pick(db, request.cookies[COOKIE], body.id):
+                raise Refused(422, "Этого имени уже нет в списке")
+        return {"ok": True}
 
     @app.get("/api/state")
     def get_state(request: Request, v: int = 0):
