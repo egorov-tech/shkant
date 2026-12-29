@@ -1,34 +1,45 @@
-import { useEffect, useMemo, useReducer, useRef, useState, type ReactNode } from 'react'
+import { createContext, useContext, useEffect, useMemo, useReducer, useRef, useState, type ReactNode } from 'react'
 import qrcode from 'qrcode-generator'
 import { DONE, ORDERS, STAGES, details, moduleById, orderByN, partById, partsOf, plural, type Module, type Order } from './model'
 import { DAYS, NOW, schedule, type Plan } from './plan'
-import { PROBLEMS, canCancel, clock, currentStage, initial, load, onOtherTab, passed, queue, readiness, reducer, save, stuck, time, type Action, type Problem, type State } from './shop'
+import { DID, PROBLEMS, canCancel, clock, currentStage, initial, load, onOtherTab, passed, queue, readiness, reducer, save, stuck, time, type Action, type Problem, type State } from './shop'
 import { Defs, ModuleDrawing, OrderDrawing, PartDrawing } from './Drawing'
+
+/** Сотрудник, который вошёл. В демо без сервера его нет и доступно всё */
+export type Me = { name: string; role: 'worker' | 'master' | 'manager'; stage: number | null }
+const Person = createContext<Me | null>(null)
+const useMaster = () => { const me = useContext(Person); return !me || me.role === 'master' }
+const VIEWS_OF: Record<Me['role'], View[]> = { worker: ['work', 'shop', 'log'], master: ['shop', 'plan', 'work', 'log'], manager: ['shop', 'plan', 'log'] }
 
 type View = 'shop' | 'plan' | 'work' | 'log'
 const VIEWS: Record<View, string> = { shop: 'Цех', plan: 'Сроки', work: 'Участок', log: 'Журнал' }
-const DID = ['Отпилено', 'Кромка готова', 'Просверлено', 'Собрано', 'Упаковано']
 const scanned = () => partById.get(new URLSearchParams(location.search).get('d') ?? '')
 const days = (n: number) => plural(n, 'день', 'дня', 'дней')
 const nb = (t: string) => t.replace(/(^|\s)(в|на|с|и|к|у|от|до|из|не|по)\s/gi, '$1$2\u00a0')
 
 export function App() {
   const [s, act] = useReducer(reducer, null, () => load() ?? initial())
-  const [view, setView] = useState<View>(() => (scanned() ? 'work' : 'shop'))
-  const [orderN, setOrder] = useState(214)
-  const plans = useMemo(() => schedule(s), [s])
   const remote = useRef(false)
   useEffect(() => { if (remote.current) remote.current = false; else save(s) }, [s])
   useEffect(() => onOtherTab(state => { remote.current = true; act({ type: 'load', state }) }), [])
+  return <Screens s={s} act={act} me={null} corner={<span className="date">Вторник, 13&nbsp;апреля, {time(clock(s))}</span>}
+    foot={<><span>{nb('Демо: цех, заказы и сроки вымышлены. Отметки хранятся только в этом браузере.')}</span><button className="link" onClick={() => act({ type: 'reset' })}>Вернуть исходные данные</button></>} />
+}
+
+export function Screens({ s, act, me, corner, foot }: { s: State; act: (a: Action) => void; me: Me | null; corner: ReactNode; foot: ReactNode }) {
+  const views = me ? VIEWS_OF[me.role] : (Object.keys(VIEWS) as View[])
+  const [view, setView] = useState<View>(() => (scanned() && views.includes('work') ? 'work' : views[0]!))
+  const [orderN, setOrder] = useState(214)
+  const plans = useMemo(() => schedule(s), [s])
   useEffect(() => { scrollTo(0, 0) }, [view])
 
   return (
-    <>
+    <Person value={me}>
       <Defs />
       <header className="top">
         <b className="logo">Шкант</b>
-        <nav aria-label="Экраны">{(Object.keys(VIEWS) as View[]).map(v => <button key={v} aria-current={view === v ? 'page' : undefined} onClick={() => setView(v)}>{VIEWS[v]}</button>)}</nav>
-        <span className="date">Вторник, 13&nbsp;апреля, {time(clock(s))}</span>
+        <nav aria-label="Экраны">{views.map(v => <button key={v} aria-current={view === v ? 'page' : undefined} onClick={() => setView(v)}>{VIEWS[v]}</button>)}</nav>
+        {corner}
       </header>
       <main>
         {view === 'shop' && <Shop s={s} act={act} plans={plans} orderN={orderN} setOrder={setOrder} />}
@@ -36,9 +47,9 @@ export function App() {
         {view === 'log' && <Journal s={s} act={act} />}
         {view === 'work' && <div className="solo"><Work s={s} act={act} /></div>}
       </main>
-      <footer><span>{nb('Демо: цех, заказы и сроки вымышлены. Отметки хранятся только в этом браузере.')}</span><button className="link" onClick={() => act({ type: 'reset' })}>Вернуть исходные данные</button></footer>
+      <footer>{foot}</footer>
       <Toast s={s} act={act} />
-    </>
+    </Person>
   )
 }
 
@@ -52,6 +63,7 @@ function Toast({ s, act }: { s: State; act: (a: Action) => void }) {
 const dueText = (s: State, p: Plan) => p.done ? 'Готов к отгрузке' : p.late ? `Срок ${s.due[p.order.n]}, будет ${p.day}` : `Срок ${s.due[p.order.n]} апреля`
 
 function Shop({ s, act, plans, orderN, setOrder }: { s: State; act: (a: Action) => void; plans: Plan[]; orderN: number; setOrder: (n: number) => void }) {
+  const me = useContext(Person)
   const plan = plans.find(p => p.order.n === orderN)!
   const o = plan.order
   const [modId, setMod] = useState<string | null>(null)
@@ -71,20 +83,21 @@ function Shop({ s, act, plans, orderN, setOrder }: { s: State; act: (a: Action) 
           )
         })}
       </div></div>
-      <div className="desk">
+      <div className={me?.role === 'manager' ? 'desk wide' : 'desk'}>
         <section className="sheet">
           <div className="big"><OrderDrawing o={o} s={s} active={mod?.id} onModule={m => setMod(m.id === modId ? null : m.id)} />
             <ul className="legend"><li><i className="l0" />не раскроено</li><li><i className="l1" style={{ background: o.decor }} />в работе</li><li><i style={{ background: o.decor }} />готово к сборке</li><li><i className="l3" />стоит</li></ul>
           </div>
           <div className="info">{mod ? <ModuleInfo key={mod.id} m={mod} s={s} act={act} back={() => setMod(null)} /> : <OrderInfo plan={plan} s={s} act={act} />}</div>
         </section>
-        <aside aria-label="Рабочее место"><Work s={s} act={act} /></aside>
+        {me?.role !== 'manager' && <aside aria-label="Рабочее место"><Work s={s} act={act} /></aside>}
       </div>
     </>
   )
 }
 
 function OrderInfo({ plan, s, act }: { plan: Plan; s: State; act: (a: Action) => void }) {
+  const master = useMaster()
   const o = plan.order, bad = stuck(s, o), n = partsOf(o).length
   const supply = bad.filter(p => s.parts[p.id]!.problem === 'supply').length
   const kinds = (['material', 'defect', 'machine'] as Problem[]).map(k => [k, bad.filter(p => s.parts[p.id]!.problem === k).length] as const).filter(x => x[1])
@@ -96,7 +109,7 @@ function OrderInfo({ plan, s, act }: { plan: Plan; s: State; act: (a: Action) =>
       {kinds.map(([k, c]) => <p key={k}>{PROBLEMS[k]}: {details(c)}. Нажмите на красный модуль на чертеже.</p>)}
       <p>{nb(plan.done ? 'Все детали упакованы, заказ можно отгружать.' : `При такой загрузке цеха заказ будет готов ${plan.day} апреля.`)}</p>
       <dl className="bars">{STAGES.map((t, k) => { const d = passed(s, o, k); return <div key={t}><dt>{t}</dt><dd><i><u style={{ transform: `scaleX(${d / n})` }} /></i><span>{d} из {n}</span></dd></div> })}</dl>
-      {!plan.done && <div className="acts">
+      {!plan.done && master && <div className="acts">
         {supply > 0 && <button className="btn" onClick={() => act({ type: 'supply' })}>Кромку привезли</button>}
         {plan.late > 0 && <button className={supply ? 'btn soft' : 'btn'} onClick={() => act({ type: 'due', order: o.n, day: plan.day })}>Перенести срок на {plan.day} апреля</button>}
         <button className="btn soft" aria-pressed={s.first === o.n} onClick={() => act({ type: 'first', order: o.n })}>{s.first === o.n ? 'Вернуть в общую очередь' : 'Делать первым'}</button>
@@ -106,6 +119,7 @@ function OrderInfo({ plan, s, act }: { plan: Plan; s: State; act: (a: Action) =>
 }
 
 function ModuleInfo({ m, s, act, back }: { m: Module; s: State; act: (a: Action) => void; back: () => void }) {
+  const master = useMaster()
   const [label, setLabel] = useState<string | null>(null)
   const part = label ? partById.get(label) : null
   const bad = m.parts.filter(p => { const x = s.parts[p.id]!.problem; return x && x !== 'supply' })
@@ -118,7 +132,7 @@ function ModuleInfo({ m, s, act, back }: { m: Module; s: State; act: (a: Action)
       <ul className="parts">{m.parts.map(p => { const x = s.parts[p.id]!; return (
         <li key={p.id}><span><b>{p.name}</b><span className={x.problem ? 'late' : ''}>{x.problem ? PROBLEMS[x.problem] : x.stage === DONE ? 'Упакована' : `Ждёт: ${STAGES[x.stage]!.toLowerCase()}`}</span></span>
           <button className="btn soft small" aria-label={`Бирка: ${p.name}`} onClick={() => setLabel(p.id)}>Бирка</button></li>) })}</ul>
-      {bad.length > 0 && <div className="acts">
+      {bad.length > 0 && master && <div className="acts">
         <button className="btn" onClick={() => act({ type: 'resume', ids: bad.map(p => p.id), label: 'Детали снова в очереди' })}>Проблема снята</button>
         {defects.length > 0 && <button className="btn soft" onClick={() => act({ type: 'recut', ids: defects.map(p => p.id), label: 'Брак отправлен на раскрой заново' })}>Раскроить брак заново</button>}
       </div>}
@@ -151,8 +165,9 @@ function Label({ s, id, back }: { s: State; id: string; back: () => void }) {
 }
 
 function Work({ s, act }: { s: State; act: (a: Action) => void }) {
+  const post = useContext(Person)?.stage ?? null
   const [fromQr, setQr] = useState(() => scanned() ?? null)
-  const [stage, setStage] = useState(() => { const p = scanned(); return p ? Math.min(s.parts[p.id]!.stage, DONE - 1) : 2 })
+  const [stage, setStage] = useState(() => { if (post !== null) return post; const p = scanned(); return p ? Math.min(s.parts[p.id]!.stage, DONE - 1) : 2 })
   const [asking, ask] = useState(false)
   const [lock, setLock] = useState(false)
   const list = queue(s, stage)
@@ -172,9 +187,9 @@ function Work({ s, act }: { s: State; act: (a: Action) => void }) {
   ][stage]
   return (
     <section className="work">
-      <label className="pick"><span>Участок</span>
-        <select value={stage} onChange={e => { setStage(+e.target.value); setQr(null); ask(false) }}>{STAGES.map((x, i) => <option key={x} value={i}>{x}</option>)}</select></label>
-      {waiting && <p className="note">{fromQr!.name}: {waiting.problem ? PROBLEMS[waiting.problem].toLowerCase() : waiting.stage === DONE ? 'уже упакована' : 'ждёт остальные детали модуля'}. Ниже следующая работа.</p>}
+      {post !== null ? <p className="post">Участок: {STAGES[post]!.toLowerCase()}</p> : <label className="pick"><span>Участок</span>
+        <select value={stage} onChange={e => { setStage(+e.target.value); setQr(null); ask(false) }}>{STAGES.map((x, i) => <option key={x} value={i}>{x}</option>)}</select></label>}
+      {waiting && <p className="note">{fromQr!.name}: {waiting.problem ? PROBLEMS[waiting.problem].toLowerCase() : waiting.stage === DONE ? 'уже упакована' : waiting.stage !== stage ? `сейчас на участке «${STAGES[waiting.stage]!.toLowerCase()}»` : 'ждёт остальные детали модуля'}. Ниже следующая работа.</p>}
       {t && p ? (
         <>
           <div className="task"><h2>{name}</h2><span>{stage < 3 ? `${t.module.name}, ` : ''}{orderByN.get(t.module.order)!.title.toLowerCase()}, заказ {t.module.order}</span><strong>{what}</strong></div>
@@ -207,7 +222,7 @@ function Journal({ s, act }: { s: State; act: (a: Action) => void }) {
       <p>{nb('Записи не удаляются. Ошибочную отметку можно отменить, пока деталь не ушла дальше.')}</p>
       {list.length ? <ul className="log">{list.slice(0, 100).map(e => (
         <li key={e.id} className={e.cancelled ? 'struck' : ''}>
-          <time>{time(e.at)}</time><span className="what">{e.text}</span><span className="who2">{e.who}{e.stage !== null && `, ${STAGES[e.stage]!.toLowerCase()}`}</span>
+          <time>{e.day && <small>{e.day}</small>}{time(e.at)}</time><span className="what">{e.text}</span><span className="who2">{e.who}{e.stage !== null && `, ${STAGES[e.stage]!.toLowerCase()}`}</span>
           {e.cancelled ? <span className="end">Отменено</span> : canCancel(s, e) ? <button className="btn soft small end" aria-label={`Отменить: ${e.text}`} onClick={() => act({ type: 'cancel', entry: e.id })}>Отменить</button> : <span className="end" />}
         </li>))}</ul> : <p className="none">На этом участке сегодня отметок не было.</p>}
     </section>

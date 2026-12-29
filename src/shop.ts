@@ -7,10 +7,13 @@ export const PROBLEMS: Record<Problem, string> = {
   defect: 'Брак',
   machine: 'Станок стоит',
 }
+export const DID = ['Отпилено', 'Кромка готова', 'Просверлено', 'Собрано', 'Упаковано'] as const
 /** stage: сколько участков деталь прошла, от 0 до 5 */
 export type PartState = { stage: number; problem?: Problem }
 /** Запись журнала не удаляется: ошибочную отметку отменяют, и это тоже видно */
-export type Entry = { id: number; at: number; who: string; text: string; ids: string[]; stage: number | null; cancelled?: boolean }
+export type Entry = { id: number; at: number; who: string; text: string; ids: string[]; stage: number | null; cancelled?: boolean
+  /** Только с сервера: день записи и может ли этот сотрудник её отменить */
+  day?: string; cancelable?: boolean }
 type Data = { parts: Record<string, PartState>; due: Record<number, number>; first: number | null }
 export type State = Data & { log: Entry[]; undo: (Data & { label: string; entry: number }) | null }
 
@@ -78,7 +81,7 @@ function change(s: State, ids: string[], text: string, who: string, f: (p: PartS
 
 /** Отменить можно отметку, после которой с деталями ещё ничего не делали */
 export const canCancel = (s: State, e: Entry) =>
-  e.stage !== null && !e.cancelled && e.ids.every(id => get(s, id).stage === e.stage! + 1 && !get(s, id).problem) && !s.log.some(x => x.id > e.id && !x.cancelled && x.stage === e.stage && x.ids.some(id => e.ids.includes(id)))
+  e.cancelable ?? (e.stage !== null && !e.cancelled && e.ids.every(id => get(s, id).stage === e.stage! + 1 && !get(s, id).problem) && !s.log.some(x => x.id > e.id && !x.cancelled && x.stage === e.stage && x.ids.some(id => e.ids.includes(id))))
 const strike = (log: Entry[], id: number) => log.map(e => (e.id === id ? { ...e, cancelled: true } : e))
 
 export function reducer(s: State, a: Action): State {
